@@ -90,6 +90,13 @@ Replay over the historical corpus (288 runs, 1628 books) with the options at the
 - `MAMBook.ffprobe` appended an author without a name (upstream; it raised `TypeError`). The method is not
   called by booktree, but it now builds named authors like the live parser.
 
+### Fixed
+- A matched book whose hardlink (or copy) failed — typically `source_path` and `media_path` on different
+  filesystems (`EXDEV`) — was still given the never-expiring processed-book marker. Later runs printed
+  `Skipping: … already processed` and the files never reached the library. The marker is now written only
+  when every file was filed, or when `dedupe_roots` already has the release; a failed filing is retried
+  next run.
+
 ## 3.0.4 - 2026-09-22
 
 ### Fixed
