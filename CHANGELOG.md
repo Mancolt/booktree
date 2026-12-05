@@ -90,6 +90,12 @@ Replay over the historical corpus (288 runs, 1628 books) with the options at the
 - `MAMBook.ffprobe` appended an author without a name (upstream; it raised `TypeError`). The method is not
   called by booktree, but it now builds named authors like the live parser.
 
+### Fixed
+- Default `mam-audible` passed `bestMAMMatch` into the Audible search even when MAM found nothing.
+  `getAudibleBooks(None)` never searches, so a file with usable id3 tags stayed unmatched (unless a
+  pin supplied an ASIN). A MAM miss now falls back to the file's tags, the same way `metadata=audible`
+  already did. Replay already used this fallback.
+
 ## 3.0.4 - 2026-09-22
 
 ### Fixed
