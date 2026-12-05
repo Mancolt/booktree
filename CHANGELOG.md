@@ -90,6 +90,12 @@ Replay over the historical corpus (288 runs, 1628 books) with the options at the
 - `MAMBook.ffprobe` appended an author without a name (upstream; it raised `TypeError`). The method is not
   called by booktree, but it now builds named authors like the live parser.
 
+### Fixed
+- Two mixed torrents that both use a kind folder (`Title/Audiobook/`, `Title/Unabridged/`) were grouped as one
+  book named `Audiobook` and hardlinked to the first match. Grouping now walks past those folders the same
+  way it already walks past `MP3/` and `64k/`. `cd1/Audiobook/` and `cd2/Audiobook/` also get distinct disc
+  subfolders; they used to collide in a flat `Author/Title/` folder and the second disc was skipped.
+
 ## 3.0.4 - 2026-09-22
 
 ### Fixed
