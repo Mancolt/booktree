@@ -13,6 +13,7 @@ Keys are matched against the release as booktree names it (the folder under the 
 name for a loose file), the full path of the release folder, or the full path of any of its files.  Fields:
 
     asin          pinned ASIN: authoritative, the Audible product is accepted without a title/author check
+    handoff       {asin, files} for a confirmed download, with absolute audio paths mapped to byte counts
     refresh       true: ignore cached search results and the "already processed" marker for this release
     candidates    up to MAX_CANDIDATES ASINs to fetch by ASIN and rank by duration, then fuzzy score
     duration_min  expected runtime in minutes (overrides the sum of the files' durations)
@@ -58,6 +59,17 @@ def normalizeHint(raw, where="hint"):
     if not isinstance(raw, dict):
         raise HintsError(f"{where}: expected an object, got {type(raw).__name__}")
     hint = {}
+    if "handoff" in raw:
+        job = raw["handoff"]
+        if not isinstance(job, dict) or set(job) != {"asin", "files"} or len(raw) != 1:
+            raise HintsError(f"{where}: expected a standalone handoff with asin and files")
+        files = job["files"]
+        if not isinstance(files, dict) or not files or any(
+            not isinstance(p, str) or not p.startswith("/") or os.path.normpath(p) != p
+            or type(size) is not int or size <= 0 for p, size in files.items()
+        ):
+            raise HintsError(f"{where}: expected absolute audio paths and positive byte counts")
+        return {"handoff": {"asin": _asin(job["asin"], where), "files": files}}
     if raw.get("asin"):
         hint["asin"] = _asin(raw["asin"], f"{where}.asin")
     if raw.get("candidates"):
@@ -175,6 +187,7 @@ def getHints(cfg):
             hints.setdefault(_hintKey(name), {})["refresh"] = True
         for k, asin in parsePins(pins).items():
             hint = hints.setdefault(k, {})
+            hint.pop("handoff", None)  # an explicit operator pin takes precedence
             hint["asin"] = asin
             hint["refresh"] = True
         _cache[key] = hints
@@ -254,6 +267,7 @@ def rememberPins(cfg):
                 entry = {}
             if entry.get("asin") == asin and "refresh" not in entry:
                 continue
+            entry.pop("handoff", None)
             entry["asin"] = asin
             entry.pop("refresh", None)
             data[entry_key] = entry

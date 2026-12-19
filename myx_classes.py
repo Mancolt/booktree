@@ -409,6 +409,9 @@ class BookFile:
         # format|tag:title=In the Likely Event (Unabridged)|tag:artist=Rebecca Yarros|tag:album=In the Likely Event (Unabridged)|tag:AUDIBLE_ASIN=B0BXM2N523
         #{'format': {'tags': {'title': 'MatchUp', 'artist': 'Lee Child - editor, Val McDermid, Charlaine Harris, John Sandford, Kathy Reichs', 'composer': 'Laura Benanti, Dennis Boutsikaris, Gerard Doyle, Linda Emond, January LaVoy, Robert Petkoff, Lee Child', 'album': 'MatchUp'}}}
         book=Book()
+        # Keep all identifier evidence for strict handoffs, including contradictory tags.
+        self.taggedAsins = {str(v).strip().upper() for k, v in metadata.items()
+                            if k.casefold() in ("audible_asin", "asin") and myx_hints.isAsin(v)}
         if 'AUDIBLE_ASIN' in metadata: book.asin=metadata["AUDIBLE_ASIN"]
         if 'title' in metadata: book.title=metadata["title"]
         if 'subtitle' in metadata: book.subtitle=metadata["subtitle"]
@@ -638,7 +641,7 @@ class MAMBook:
                 self.pinnedAsin = hint["asin"]
             if hint.get("refresh"):
                 self.refresh = True
-            print(f"Applying hint for {self.name}: {hint}")
+            print(f"Applying handoff for {self.name}" if "handoff" in hint else f"Applying hint for {self.name}: {hint}")
         return hint
 
     def getExpectedDuration(self):
@@ -707,9 +710,28 @@ class MAMBook:
             searchBook.authors = contributors(self.hint["authors"])
         return searchBook
 
-    def acceptPinnedAsin(self, client, cfg, book, language):
+    def _handoffMatches(self, job):
+        """Require the complete group and reject conflicting metadata on any track."""
+        observed = {}
+        for f in self.files:
+            tagged = getattr(f, "taggedAsins", set())
+            asin = getattr(f.ffprobeBook, "asin", "")
+            if tagged - {job["asin"]} or (myx_hints.isAsin(asin) and asin.strip().upper() != job["asin"]):
+                return False
+            try:
+                duration = float(getattr(f.ffprobeBook, "duration", 0) or 0)
+                if not math.isfinite(duration) or duration <= 0:
+                    return False
+                if os.path.realpath(f.fullPath) != f.fullPath or not os.path.isfile(f.fullPath):
+                    return False
+                observed[f.fullPath] = os.path.getsize(f.fullPath)
+            except (OSError, TypeError, ValueError):
+                return False
+        return len(observed) == len(self.files) and observed == job["files"]
+
+    def acceptPinnedAsin(self, client, cfg, book, language, *, strict=False):
         """Fetch the pinned ASIN and accept it as the match if Audible returns a usable product.
-        Returns the Book or None (caller falls back to the normal search)."""
+        Returns the Book or None. A strict handoff stays unmatched on refusal."""
         verbose = bool(cfg.get("Config/flags/verbose"))
         fuzzy_match = cfg.get("Config/fuzzy_match")
         maxDelta = float(cfg.get("Config/pin_max_runtime_delta_min", 0) or 0)
@@ -726,13 +748,16 @@ class MAMBook:
             if not abook.title:
                 print(f"\tIgnoring Audible result {abook.asin} without a title (incomplete catalog entry)")
                 continue
-            #informational score against whatever metadata we have; the pin decides, not the score
-            if book is not None:
+            expected = self.getExpectedDuration()
+            delta = myx_hints.durationDelta(expected, abook.length)
+            if strict and (abook.asin != self.pinnedAsin or delta is None or not math.isfinite(delta)):
+                refused.append("edition or duration unavailable")
+                continue
+            # Manual pins retain the informational score. A handoff needs no fuzzy comparison.
+            if book is not None and not strict:
                 mine = '|'.join([f"Duration:{self.getRunTimeLength()}min", book.getAuthors(), book.getCleanTitle()])
                 theirs = '|'.join([f"Duration:{abook.length}min", abook.getAuthors(), abook.getCleanTitle()])
                 abook.matchRate = myx_utilities.fuzzymatch(mine, theirs)[fuzzy_match]
-            expected = self.getExpectedDuration()
-            delta = myx_hints.durationDelta(expected, abook.length)
             if delta is not None and not myx_hints.withinTolerance(delta):
                 if myx_hints.runtimeRefused(delta, expected, maxDelta, maxPct):
                     #the min-only wording is unchanged (scraped by callers); the percentage is added when that limit is on
@@ -757,7 +782,9 @@ class MAMBook:
             return abook
         #nothing accepted: do not leave the rejected product behind as a "match" in the log
         self.audibleMatches = []
-        if refused:
+        if strict:
+            print(f"Pass 0 held {self.name}: {', '.join(refused) or 'no usable Audible product'}")
+        elif refused:
             print(f"Pinned ASIN {self.pinnedAsin} refused on {' and '.join(dict.fromkeys(refused))}, falling back to search")
         else:
             print(f"Pinned ASIN {self.pinnedAsin} returned no usable Audible product, falling back to search")
@@ -1052,6 +1079,15 @@ class MAMBook:
             #a malformed AUDIBLE_ASIN tag would otherwise be interpolated into the per-ASIN URL and guarantee a miss
             print(f"Ignoring malformed ASIN tag {searchAsin!r}")
             searchAsin = ""
+        job = self.hint.get("handoff") if self.hint else None
+        if job and cfg.get("Config/metadata") == "audible":
+            self.bestAudibleMatch = None
+            self.audibleMatches = []
+            if not self._handoffMatches(job):
+                print(f"Pass 0 held {self.name}: audio files or embedded ASIN disagree")
+                return None
+            self.pinnedAsin = job["asin"]
+            return self.acceptPinnedAsin(client, cfg, book, book.language if book else "english", strict=True)
         if self.pinnedAsin:
             if self.acceptPinnedAsin(client, cfg, book, book.language if book is not None else "english") is not None:
                 return self.bestAudibleMatch
