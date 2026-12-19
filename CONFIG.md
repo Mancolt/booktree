@@ -188,6 +188,29 @@ An `asin` entry in a hints file given with `--hints` on the command line that ma
 end of the run (`Warning: --hints entry '...' (ASIN ...) matched no release in this run`), as an unmatched `--pin` is.
 A hints file configured as `Config/hints_file` is a standing list of corrections and is not checked this way.
 
+### Local download handoffs
+
+In Audible-only mode, a caller that knows which download belongs to a request can supply a standalone
+`handoff` hint. Key it by the absolute path of an audio file. List every audio file in the same Booktree
+group with its exact size in bytes, using paths visible inside Booktree.
+
+```json
+{
+  "/data/incoming/Release/audio.m4b": {
+    "handoff": {
+      "asin": "B012345678",
+      "files": {"/data/incoming/Release/audio.m4b": 123456789}
+    }
+  }
+}
+```
+
+A handoff uses only the requested catalog product. No title or author comparison is required.
+A changed file set or size, a symlink, a conflicting ASIN tag, missing duration, a different or unavailable
+product, or a configured pin veto leaves the release unmatched for review. No fuzzy fallback runs in that
+case. Normal caching and library deduplication still apply. An explicit operator pin on the same key wins.
+Files without a handoff follow the usual matching rules.
+
 ### Pin checks
 
 A pin is only as good as whoever chose it. When pins come from a script or another tool rather than from you
